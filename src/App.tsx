@@ -303,7 +303,7 @@ function StudyPage({disciplines,notebooks,blocks,reload}:{disciplines:Row[];note
  async function pause(){setRunning(false);if(!block)return;const next=pauseStudyBlock({...block,elapsedSeconds:elapsed,lastQuestionNumber:block.lastQuestionNumber});await studyBlockRepository.save(next);setBlock(next);setMessage("Bloco pausado. O tempo e a posição foram salvos; sua sessão continua aberta.");reload();}
  async function advanceFromNotebook(manual=false){
   if(!block||saving)return;
-  setSaving(true);
+  setSaving(true);setRunning(false);
   try{
    const now=nowIso();
    const activeDisciplineId=block.disciplineId;
@@ -349,24 +349,6 @@ function StudyPage({disciplines,notebooks,blocks,reload}:{disciplines:Row[];note
  async function continueStudying(){setMessage("");setContinuingPastTarget(true);setRunning(true);}
  async function saveCurrentFlashcard(){const currentNotebookId=block?.notebookId??notebookId;const front=flashcardFront.trim();const back=flashcardBack.trim();if(!currentNotebookId){setMessage("Selecione um caderno antes de criar o flashcard.");return;}if(!front||!back){setMessage("Preencha a pergunta e a resposta do flashcard.");return;}const now=nowIso();const existing=((await flashcardRepository.list()) as Flashcard[]).find(card=>card.notebookId===currentNotebookId&&card.front.trim().toLowerCase()===front.toLowerCase()&&!card.archived);if(existing)await flashcardRepository.save({...existing,back,updatedAt:now});else await flashcardRepository.save({id:makeId(),createdAt:now,updatedAt:now,notebookId:currentNotebookId,front,back,level:0,consecutiveCorrect:0,reviewCount:0,responseTimeTotalMs:0,responseTimeCount:0,nextReviewAt:now,archived:false} as Flashcard);setFlashcardFront("");setFlashcardBack("");setMessage("Flashcard salvo em "+(notebooks.find(n=>n.id===currentNotebookId)?.name??"seu caderno")+".");reload();}
  async function endNotebookEarly(){if(!block||elapsed<=0||saving)return;await advanceFromNotebook(true);}
- async function finishSession(){
-  if(sessionElapsed===0)return;
-  setSaving(true);
-  try{
-   setRunning(false);
-   if(block){const pausedBlock=pauseStudyBlock({...block,elapsedSeconds:elapsed,lastQuestionNumber:block.lastQuestionNumber});await studyBlockRepository.save(pausedBlock);setBlock(pausedBlock);}
-   const now=nowIso();const activeNotebookId=block?.notebookId??notebookId;const snapshot=segments.map((segment,index)=>index===segments.length-1&&!segment.notebookId&&activeNotebookId?{...segment,notebookId:activeNotebookId}:segment);const valid=snapshot.filter(x=>x.notebookId&&Math.max(0,Number(x.questions)||0)>0);
-   const q=valid.reduce((sum,x)=>sum+Math.max(0,Number(x.questions)||0),0);
-   const a=valid.reduce((sum,x)=>sum+Math.min(Math.max(0,Number(x.questions)||0),Math.max(0,Number(x.correct)||0)),0);
-   const notebookIds=[...new Set([...visitedNotebookIds,...valid.map(x=>x.notebookId).filter((id):id is string=>Boolean(id))])];const firstNotebook=notebooks.find(item=>item.id===(notebookIds[0]??activeNotebookId));const sessionDisciplineId=firstNotebook?.disciplineId??block?.disciplineId??disciplineId;
-   const saved=await sessionRepository.save({disciplineId:sessionDisciplineId,notebookId:valid.length===1?valid[0].notebookId:undefined,notebookIds,durationSeconds:sessionElapsed,questions:q,correct:a,date:now});
-   for(const segment of valid){const count=Math.max(0,Number(segment.questions)||0);await sessionSegmentRepository.save({sessionId:saved.id,notebookId:segment.notebookId,questions:count,correct:Math.min(count,Math.max(0,Number(segment.correct)||0)),difficulties:segment.difficulties,date:now});}
-   setSessionElapsed(0);setSegments([{key:makeId(),notebookId:activeNotebookId??"",questions:"",correct:"",difficulties:[],flashcards:[{key:makeId(),front:"",back:""}]}]);setVisitedNotebookIds([]);setSessionStartedAt(undefined);sessionDraftRef.current=null;await settingsRepository.set("activeStudySession",null);
-   setMessage("Sessão finalizada e registrada. Suas passadas concluídas permanecem salvas.");
-   reload();
-  }catch(e){setMessage(e instanceof Error?e.message:"Não foi possível finalizar a sessão.");}
-  finally{setSaving(false);}
- }
  return <><Header eyebrow="MÉTODO ESTUDOSFLIX" title="Seu ciclo de estudos" subtitle="O ciclo respeita a quantidade configurada para cada disciplina e continua do último caderno visitado. Pausar preserva o tempo restante do bloco."/>
  {import.meta.env.DEV&&<div className="demo-notice">Modo desenvolvedor: duração dos cadernos acelerada para testes e banco de dados sandbox isolado. Esses registros não entram nos dados reais.</div>}<div className="study-study-layout"><div className="panel timer-panel"><div className="panel-heading"><div><span className="eyebrow">{disciplines.find(d=>d.id===studyDisciplineId)?.name??"CICLO ATUAL"}</span><h2>{notebooks.find(n=>n.id===studyNotebookId)?.name??"Prepare seu ciclo"}</h2>{notebooks.find(n=>n.id===studyNotebookId)?.tecUrl&&<a className="button secondary study-tec-link" href={notebooks.find(n=>n.id===studyNotebookId)?.tecUrl} target="_blank" rel="noreferrer"><ExternalLink size={14}/> Abrir caderno no TEC</a>}<small className="muted-copy">Caderno atual · Passada {(cycleProgress?.completedPasses??0)+1} · Caderno {Math.max(0,(cycleProgress?.currentNotebookIndex??0)+1)} de {eligibleNotebooks.length}</small></div><span className={running?"status-label success":"status-label warning"}>{running?"Em andamento":elapsed>=blockDurationSeconds?"Tempo atingido":"Pausado"}</span></div>
  <div className="study-cycle-inline"><div className="study-cycle-inline-head"><strong>Ciclo da disciplina</strong><span>Passada {(cycleProgress?.completedPasses??0)+1} · {cycleProgress?.visitedNotebookIds?.length??0}/{cyclePassLimit}</span></div><div className="trail-bar"><span style={{width:cyclePassPercent+"%"}}/></div><div className="study-cycle-inline-list">{eligibleNotebooks.map((item,index)=><span key={item.id} className={(cycleProgress?.visitedNotebookIds??[]).includes(item.id)?"visited":item.id===(block?.notebookId??notebookId)?"current":""}>{(cycleProgress?.visitedNotebookIds??[]).includes(item.id)?"✓":index+1} {item.name}</span>)}</div></div><div className="timer-display">{fmt(elapsed)}<small> / {fmt(blockDurationSeconds)}</small></div><div className="trail-bar timer-bar"><span style={{width:progress.completionPercent+"%"}}/></div><div className="timer-caption"><span>{fmt(elapsed)} estudados</span><span>{elapsed>=blockDurationSeconds?"Tempo adicional: "+fmt(elapsed-blockDurationSeconds):fmt(progress.remainingSeconds)+" restantes"}</span></div>
