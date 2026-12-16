@@ -7,7 +7,7 @@ import { parseEditalText } from "../domain/editalText";
 type ExistingRow = { id: string; name: string; disciplineId?: string; cycleOrder?: number };
 type Props = { reload: () => void };
 const clean = (value: string) => value.trim().toLocaleLowerCase("pt-BR");
-const aiPrompt = "Analise o edital/conteúdo programático que vou fornecer e organize-o para cadastro no EstudosFlix.\n\nREGRAS OBRIGATÓRIAS:\n- Identifique as disciplinas e agrupe os tópicos em cadernos coerentes.\n- Cada caderno deve representar um assunto principal que será usado para organizar questões.\n- NÃO crie uma categoria separada chamada \"assuntos\".\n- Responda exclusivamente no formato abaixo, sem introdução, explicações, tabelas, marcadores ou comentários.\n- Use exatamente os rótulos \"disciplina:\" e \"caderno:\".\n- Não invente conteúdos que não estejam no edital.\n- Se houver tópicos muito específicos, agrupe-os no caderno principal correspondente.\n- Não inclua linhas que não sejam disciplinas ou cadernos.\n\nFORMATO:\ndisciplina: Nome da disciplina\ncaderno 01: Nome do primeiro caderno\ncaderno 02: Nome do segundo caderno\n\ndisciplina: Outra disciplina\ncaderno 01: Nome do caderno\n\nAgora organize este edital:\n[COLE AQUI O EDITAL]";
+const aiPrompt = "Analise o edital/conteúdo programático que vou fornecer e organize-o para cadastro no EstudosFlix.\\n\\nREGRAS OBRIGATÓRIAS:\\n- Preserve a redação e a ordem do conteúdo programático.\\n- Separe por disciplina e agrupe os tópicos em blocos coerentes.\\n- Use \\"disciplina:\\" para cada matéria e \\"bloco 01:\\" para cada bloco (o sistema também aceita \\"caderno 01:\\").\\n- Dentro de cada bloco, liste os itens como a), b), c) etc., sem inventar conteúdo.\\n- Preserve etiquetas existentes NOVO e ATUALIZADO junto ao item correspondente.\\n- Não invente conteúdos, etiquetas ou estatísticas ausentes no edital.\\n- Não inclua introduções, tabelas ou comentários fora da estrutura.\\n\\nFORMATO:\\ndisciplina: Direito Constitucional\\nbloco 01: Direitos e garantias fundamentais\\na) Direitos individuais e coletivos [NOVO]\\nb) Direitos sociais [ATUALIZADO]\\nbloco 02: Organização do Estado\\na) União, estados e municípios\\n\\nAgora organize este edital:\\n[COLE AQUI O EDITAL]";
 
 export default function ImportEdital({ reload }: Props) {
   const [text, setText] = useState("");
@@ -118,12 +118,12 @@ export default function ImportEdital({ reload }: Props) {
     </div>
 
     <label className="edital-text-label" htmlFor="edital-text-input">2. Cole aqui a resposta da IA
-      <textarea id="edital-text-input" className="edital-textarea" value={text} onChange={event => updateText(event.target.value)} rows={7} spellCheck={false} placeholder={`disciplina: Matemática
-caderno 01: Aritmética
-caderno 02: Álgebra
-
-disciplina: Português
-caderno 01: Gramática`} />
+      <textarea id="edital-text-input" className="edital-textarea" value={text} onChange={event => updateText(event.target.value)} rows={7} spellCheck={false} placeholder={`disciplina: Direito Constitucional
+bloco 01: Direitos e garantias fundamentais
+a) Direitos individuais e coletivos [NOVO]
+b) Direitos sociais [ATUALIZADO]
+bloco 02: Organização do Estado
+a) União, estados e municípios`} />
     </label>
 
     {text.trim() && <div className="edital-import-preview">
@@ -137,6 +137,6 @@ caderno 01: Gramática`} />
     </div>}
     {error && <p className="edital-import-error" role="alert"><AlertCircle size={16}/>{error}</p>}
     {message && <p className="edital-import-success" role="status"><CheckCircle2 size={16}/>{message}</p>}
-    <small className="edital-import-footnote">Somente linhas válidas de disciplina e caderno entram no cadastro. O que não seguir o padrão é desconsiderado. Os dados ficam salvos apenas neste dispositivo.</small>
+    <small className="edital-import-footnote">O importador reconhece disciplinas, blocos/cadernos, itens a), b) e etiquetas NOVO/ATUALIZADO. Os itens são cadastrados como assuntos vinculados ao bloco correspondente. Linhas fora do padrão são ignoradas.</small>
   </section>;
 }
