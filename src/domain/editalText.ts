@@ -5,6 +5,8 @@ export type ParsedDiscipline = { name: string; notebooks: ParsedNotebook[] };
 const clean = (value: string) => value.trim().toLocaleLowerCase("pt-BR");
 
 function extractTag(value: string): { name: string; tag?: ParsedTopic["tag"] } {
+  const prefix = value.match(/^\s*(NOVO|ATUALIZADO)\s*[:–—-]?\s*(.+)$/i);
+  if (prefix) return { name: prefix[2].trim(), tag: prefix[1].toLocaleUpperCase("pt-BR") as ParsedTopic["tag"] };
   const match = value.match(/(?:\s*[-–—:]?\s*\[?(NOVO|ATUALIZADO)\]?\s*)$/i);
   if (!match) return { name: value.trim() };
   return { name: value.slice(0, match.index).trim().replace(/[-–—:]$/, "").trim(), tag: match[1].toLocaleUpperCase("pt-BR") as ParsedTopic["tag"] };
