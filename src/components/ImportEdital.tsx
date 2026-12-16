@@ -1,13 +1,33 @@
 import { useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, FileText, Sparkles, Trash2, Upload } from "lucide-react";
-import { disciplineRepository, notebookRepository, settingsRepository } from "../storage/repositories";
+import { disciplineRepository, notebookRepository, settingsRepository, subjectRepository, notebookSubjectRepository } from "../storage/repositories";
 import { reconcileStudyCycle, type StudyCycleProgress } from "../domain/studyCycles";
 import { parseEditalText } from "../domain/editalText";
 
 type ExistingRow = { id: string; name: string; disciplineId?: string; cycleOrder?: number };
 type Props = { reload: () => void };
 const clean = (value: string) => value.trim().toLocaleLowerCase("pt-BR");
-const aiPrompt = "Analise o edital/conteúdo programático que vou fornecer e organize-o para cadastro no EstudosFlix.\n\nREGRAS OBRIGATÓRIAS:\n- Identifique as disciplinas e agrupe os tópicos em cadernos coerentes.\n- Cada caderno deve representar um assunto principal que será usado para organizar questões.\n- NÃO crie uma categoria separada chamada \"assuntos\".\n- Responda exclusivamente no formato abaixo, sem introdução, explicações, tabelas, marcadores ou comentários.\n- Use exatamente os rótulos \"disciplina:\" e \"caderno:\".\n- Não invente conteúdos que não estejam no edital.\n- Se houver tópicos muito específicos, agrupe-os no caderno principal correspondente.\n- Não inclua linhas que não sejam disciplinas ou cadernos.\n\nFORMATO:\ndisciplina: Nome da disciplina\ncaderno 01: Nome do primeiro caderno\ncaderno 02: Nome do segundo caderno\n\ndisciplina: Outra disciplina\ncaderno 01: Nome do caderno\n\nAgora organize este edital:\n[COLE AQUI O EDITAL]";
+const aiPrompt = `Analise o edital/conteúdo programático que vou fornecer e organize-o para cadastro no EstudosFlix.
+
+REGRAS OBRIGATÓRIAS:
+- Preserve a redação e a ordem do conteúdo programático.
+- Separe por disciplina e agrupe os tópicos em blocos coerentes.
+- Use "disciplina:" para cada matéria e "bloco 01:" para cada bloco (o sistema também aceita "caderno 01:").
+- Dentro de cada bloco, liste os itens como a), b), c) etc., sem inventar conteúdo.
+- Preserve etiquetas existentes NOVO e ATUALIZADO junto ao item correspondente.
+- Não invente conteúdos, etiquetas ou estatísticas ausentes no edital.
+- Não inclua introduções, tabelas ou comentários fora da estrutura.
+
+FORMATO:
+disciplina: Direito Constitucional
+bloco 01: Direitos e garantias fundamentais
+a) Direitos individuais e coletivos [NOVO]
+b) Direitos sociais [ATUALIZADO]
+bloco 02: Organização do Estado
+a) União, estados e municípios
+
+Agora organize este edital:
+[COLE AQUI O EDITAL]`;
 
 export default function ImportEdital({ reload }: Props) {
   const [text, setText] = useState("");
@@ -17,6 +37,7 @@ export default function ImportEdital({ reload }: Props) {
   const [copied, setCopied] = useState(false);
   const parsed = useMemo(() => parseEditalText(text), [text]);
   const notebookCount = parsed.disciplines.reduce((total, item) => total + item.notebooks.length, 0);
+  const topicCount = parsed.disciplines.reduce((total, item) => total + item.notebooks.reduce((sum, notebook) => sum + notebook.topics.length, 0), 0);
   const canImport = parsed.disciplines.length > 0 && notebookCount > 0 && !busy;
 
   function updateText(value: string) {
@@ -41,6 +62,9 @@ export default function ImportEdital({ reload }: Props) {
     try {
       const currentDisciplines = await disciplineRepository.list() as unknown as ExistingRow[];
       const currentNotebooks = await notebookRepository.list() as unknown as ExistingRow[];
+      const currentSubjects = await subjectRepository.list() as unknown as ExistingRow[];
+      const currentMappings = await notebookSubjectRepository.list() as unknown as { id: string; notebookId: string; subjectId: string }[];
+      const createdSubjects: ExistingRow[] = [];
       const disciplineIds = new Map<string, string>();
       const createdDisciplines: ExistingRow[] = [];
       const createdNotebooks: ExistingRow[] = [];
@@ -57,17 +81,26 @@ export default function ImportEdital({ reload }: Props) {
       }
       for (const item of parsed.disciplines) {
         const disciplineId = disciplineIds.get(clean(item.name))!;
-        for (const notebookName of item.notebooks) {
-          const existing = currentNotebooks.find(row => row.disciplineId === disciplineId && clean(row.name) === clean(notebookName))
-            ?? createdNotebooks.find(row => row.disciplineId === disciplineId && clean(row.name) === clean(notebookName));
-          if (existing) continue;
-          const saved = await notebookRepository.save({
-            name: notebookName,
+        for (const notebook of item.notebooks) {
+          const existing = currentNotebooks.find(row => row.disciplineId === disciplineId && clean(row.name) === clean(notebook.name))
+            ?? createdNotebooks.find(row => row.disciplineId === disciplineId && clean(row.name) === clean(notebook.name));
+          const savedNotebook = existing ?? await notebookRepository.save({
+            name: notebook.name,
             disciplineId,
             cycleOrder: currentNotebooks.filter(row => row.disciplineId === disciplineId).length
               + createdNotebooks.filter(row => row.disciplineId === disciplineId).length
-          });
-          createdNotebooks.push(saved as unknown as ExistingRow);
+          }) as unknown as ExistingRow;
+          if (!existing) createdNotebooks.push(savedNotebook);
+          for (const topic of notebook.topics) {
+            const existingTopic = currentSubjects.find(row => row.disciplineId === disciplineId && clean(row.name) === clean(topic.name))
+              ?? createdSubjects.find(row => row.disciplineId === disciplineId && clean(row.name) === clean(topic.name));
+            const savedTopic = existingTopic
+              ? (topic.tag ? await subjectRepository.save({ ...existingTopic, description: topic.tag, disciplineId }) : existingTopic)
+              : await subjectRepository.save({ name: topic.name, description: topic.tag, disciplineId }) as unknown as ExistingRow;
+            if (!existingTopic) createdSubjects.push(savedTopic as unknown as ExistingRow);
+            const mapped = currentMappings.some(mapping => mapping.notebookId === savedNotebook.id && mapping.subjectId === savedTopic.id);
+            if (!mapped) await notebookSubjectRepository.save({ notebookId: savedNotebook.id, subjectId: savedTopic.id });
+          }
         }
       }
       for (const disciplineId of disciplineIds.values()) {
@@ -81,7 +114,7 @@ export default function ImportEdital({ reload }: Props) {
           disciplineId, ids
         ));
       }
-      setMessage(`Importação concluída! ${createdDisciplines.length} disciplina(s) e ${createdNotebooks.length} caderno(s) novo(s) cadastrados. Linhas fora do padrão foram ignoradas; itens existentes foram mantidos sem duplicação.`);
+      setMessage(`Importação concluída! ${createdDisciplines.length} disciplina(s), ${createdNotebooks.length} bloco(s)/caderno(s) e ${createdSubjects.length} assunto(s) novo(s) cadastrado(s). Linhas fora do padrão foram ignoradas; itens existentes foram mantidos sem duplicação.`);
       setText("");
       reload();
     } catch (reason) {
@@ -105,17 +138,17 @@ export default function ImportEdital({ reload }: Props) {
     </div>
 
     <label className="edital-text-label" htmlFor="edital-text-input">2. Cole aqui a resposta da IA
-      <textarea id="edital-text-input" className="edital-textarea" value={text} onChange={event => updateText(event.target.value)} rows={7} spellCheck={false} placeholder={`disciplina: Matemática
-caderno 01: Aritmética
-caderno 02: Álgebra
-
-disciplina: Português
-caderno 01: Gramática`} />
+      <textarea id="edital-text-input" className="edital-textarea" value={text} onChange={event => updateText(event.target.value)} rows={7} spellCheck={false} placeholder={`disciplina: Direito Constitucional
+bloco 01: Direitos e garantias fundamentais
+a) Direitos individuais e coletivos [NOVO]
+b) Direitos sociais [ATUALIZADO]
+bloco 02: Organização do Estado
+a) União, estados e municípios`} />
     </label>
 
     {text.trim() && <div className="edital-import-preview">
-      <div className="edital-preview-heading"><strong>Prévia do que será importado</strong><span>{parsed.disciplines.length} disciplina(s) · {notebookCount} caderno(s)</span></div>
-      {parsed.disciplines.map(item => <div className="diagnostic-row" key={item.name}><span className="diagnostic-dot blue-dot"/><div><strong>{item.name}</strong><small>{item.notebooks.map((name, index) => `${String(index + 1).padStart(2, "0")} · ${name}`).join("  |  ")}</small></div><b>{item.notebooks.length}</b></div>)}
+      <div className="edital-preview-heading"><strong>Prévia do que será importado</strong><span>{parsed.disciplines.length} disciplina(s) · {notebookCount} bloco(s)/caderno(s) · {topicCount} item(ns)</span></div>
+      {parsed.disciplines.map(item => <div className="diagnostic-row" key={item.name}><span className="diagnostic-dot blue-dot"/><div><strong>{item.name}</strong><small>{item.notebooks.map((notebook, index) => `${String(index + 1).padStart(2, "0")} · ${notebook.name}${notebook.topics.length ? " (" + notebook.topics.length + " itens)" : ""}`).join("  |  ")}</small></div><b>{item.notebooks.length}</b></div>)}
       {parsed.ignoredLines > 0 && <p className="edital-ignored-note">{parsed.ignoredLines} linha(s) fora do padrão ou repetida(s) serão ignoradas.</p>}
       <div className="edital-import-actions">
         <button type="button" className="button secondary" disabled={busy} onClick={() => updateText("")}><Trash2 size={15}/> Limpar texto</button>
@@ -124,6 +157,6 @@ caderno 01: Gramática`} />
     </div>}
     {error && <p className="edital-import-error" role="alert"><AlertCircle size={16}/>{error}</p>}
     {message && <p className="edital-import-success" role="status"><CheckCircle2 size={16}/>{message}</p>}
-    <small className="edital-import-footnote">Somente linhas válidas de disciplina e caderno entram no cadastro. O que não seguir o padrão é desconsiderado. Os dados ficam salvos apenas neste dispositivo.</small>
+    <small className="edital-import-footnote">O importador reconhece disciplinas, blocos/cadernos, itens a), b) e etiquetas NOVO/ATUALIZADO. Os itens são cadastrados como assuntos vinculados ao bloco correspondente. Linhas fora do padrão são ignoradas.</small>
   </section>;
 }
