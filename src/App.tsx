@@ -173,7 +173,6 @@ function getStudyStreak(activity:Map<string,StudyDayActivity>,today=new Date()){
 function StudyTracker({sessions,compact=false,onOpen}:{sessions:Session[];compact?:boolean;onOpen?:()=>void}){
  const activity=buildStudyActivity(sessions);
  const today=new Date();today.setHours(12,0,0,0);
- const todayKey=studyDayKey(today);
  const week=Array.from({length:7},(_,index)=>{const date=new Date(today);date.setDate(today.getDate()-(6-index));const key=studyDayKey(date);return {date,key,activity:activity.get(key)};});
  const weekSeconds=week.reduce((sum,day)=>sum+(day.activity?.seconds??0),0);
  const weekDays=week.filter(day=>Boolean(day.activity)).length;
@@ -182,8 +181,18 @@ function StudyTracker({sessions,compact=false,onOpen}:{sessions:Session[];compac
  const activeDays=activity.size;
  const formatStudyTime=(seconds:number)=>{const hours=Math.floor(seconds/3600);const minutes=Math.floor((seconds%3600)/60);return hours?hours+"h "+minutes+"min":minutes+"min";};
  const intensity=(seconds:number)=>seconds<=0?0:seconds<1800?1:seconds<3600?2:seconds<7200?3:4;
- const heatDays=Array.from({length:364},(_,index)=>{const date=new Date(today);date.setDate(today.getDate()-(363-index));const key=studyDayKey(date);return {key,date,activity:activity.get(key)};});
- const months=Array.from({length:6},(_,index)=>{const date=new Date(today.getFullYear(),today.getMonth()-(5-index),1,12);const key=date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0");const seconds=Array.from(activity.entries()).filter(([day])=>day.startsWith(key)).reduce((sum,[,value])=>sum+value.seconds,0);return {label:date.toLocaleDateString("pt-BR",{month:"short"}).replace(".",""),seconds};});
+ const firstActivityKey=activity.size?[...activity.keys()].sort()[0]:studyDayKey(today);
+ const firstActivityDate=new Date(firstActivityKey+"T12:00:00");
+ const rollingStart=new Date(today);rollingStart.setDate(today.getDate()-363);
+ const visibleStart=firstActivityDate>rollingStart?firstActivityDate:rollingStart;
+ const visibleDays=Math.max(1,Math.floor((today.getTime()-visibleStart.getTime())/86400000)+1);
+ const heatDays=Array.from({length:visibleDays},(_,index)=>{const date=new Date(visibleStart);date.setDate(visibleStart.getDate()+index);const key=studyDayKey(date);return {key,date,activity:activity.get(key)};});
+ const currentMonth=new Date(today.getFullYear(),today.getMonth(),1,12);
+ const rollingMonthStart=new Date(today.getFullYear(),today.getMonth()-5,1,12);
+ const firstActivityMonth=new Date(firstActivityDate.getFullYear(),firstActivityDate.getMonth(),1,12);
+ const visibleMonthStart=firstActivityMonth>rollingMonthStart?firstActivityMonth:rollingMonthStart;
+ const monthCount=(currentMonth.getFullYear()-visibleMonthStart.getFullYear())*12+currentMonth.getMonth()-visibleMonthStart.getMonth()+1;
+ const months=Array.from({length:Math.max(1,monthCount)},(_,index)=>{const date=new Date(visibleMonthStart.getFullYear(),visibleMonthStart.getMonth()+index,1,12);const key=date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0");const seconds=Array.from(activity.entries()).filter(([day])=>day.startsWith(key)).reduce((sum,[,value])=>sum+value.seconds,0);return {label:date.toLocaleDateString("pt-BR",{month:"short"}).replace(".",""),seconds};});
  const maxMonth=Math.max(1,...months.map(month=>month.seconds));
  if(compact)return <section className="panel tracker-panel tracker-compact">
   <div className="panel-heading"><div><span className="eyebrow">REGULARIDADE</span><h2>Seu ritmo nesta semana</h2></div>{onOpen&&<button className="text-button" type="button" onClick={onOpen}>Ver tracker <ArrowRight size={14}/></button>}</div>
@@ -193,8 +202,8 @@ function StudyTracker({sessions,compact=false,onOpen}:{sessions:Session[];compac
  return <section className="panel tracker-panel">
   <div className="panel-heading"><div><span className="eyebrow">TRACKER DE ESTUDOS</span><h2>Consistência ao longo do tempo</h2><p className="muted-copy">Cada marca representa um dia com sessão de estudo registrada.</p></div><CalendarDays/></div>
   <div className="tracker-stat-grid"><div><strong>{activeDays}</strong><small>dias estudados</small></div><div><strong>{streak.current}</strong><small>sequência atual</small></div><div><strong>{streak.longest}</strong><small>maior sequência</small></div><div><strong>{formatStudyTime(allSeconds)}</strong><small>tempo acumulado</small></div><div><strong>{weekDays}/7</strong><small>dias nesta semana</small></div></div>
-  <div className="tracker-heatmap-wrap"><div className="tracker-month-labels">{Array.from({length:12},(_,index)=>{const date=new Date(today.getFullYear(),today.getMonth()-(11-index),1,12);return <span key={index}>{date.toLocaleDateString("pt-BR",{month:"short"}).replace(".","")}</span>;})}</div><div className="tracker-heatmap" role="img" aria-label="Mapa de atividade dos últimos 364 dias">{heatDays.map(day=><i key={day.key} data-level={intensity(day.activity?.seconds??0)} title={day.date.toLocaleDateString("pt-BR")+" · "+formatStudyTime(day.activity?.seconds??0)+" · "+(day.activity?.questions??0)+" questões"}/>)}</div><div className="tracker-legend"><span>Menos</span>{[0,1,2,3,4].map(level=><i key={level} data-level={level}/>)}<span>Mais</span></div></div>
-  <div className="tracker-month-chart"><div className="panel-heading"><div><span className="eyebrow">ÚLTIMOS SEIS MESES</span><h3>Tempo de estudo por mês</h3></div></div><div className="tracker-bars">{months.map(month=><div className="tracker-bar-column" key={month.label}><strong>{formatStudyTime(month.seconds)}</strong><div className="tracker-bar-track"><i style={{height:Math.max(month.seconds?5:0,month.seconds/maxMonth*100)+"%"}}/></div><span>{month.label}</span></div>)}</div></div>
+  {activeDays===0?<div className="tracker-empty-state"><strong>Seu histórico começa com o primeiro registro.</strong><span>Os meses anteriores à sua jornada não aparecem aqui. Quando você estudar, seu progresso será construído a partir dessa data.</span></div>:<><div className="tracker-heatmap-wrap"><div className="tracker-month-labels">{months.map((month,index)=><span key={month.label+"-"+index}>{month.label}</span>)}</div><div className="tracker-heatmap" role="img" aria-label={`Mapa de atividade desde ${firstActivityDate.toLocaleDateString("pt-BR")}, limitado aos últimos 364 dias`}>{heatDays.map(day=><i key={day.key} data-level={intensity(day.activity?.seconds??0)} title={day.date.toLocaleDateString("pt-BR")+" · "+formatStudyTime(day.activity?.seconds??0)+" · "+(day.activity?.questions??0)+" questões"}/>)}</div><div className="tracker-legend"><span>Menos</span>{[0,1,2,3,4].map(level=><i key={level} data-level={level}/>)}<span>Mais</span></div></div>
+  <div className="tracker-month-chart"><div className="panel-heading"><div><span className="eyebrow">HISTÓRICO RECENTE</span><h3>Tempo de estudo por mês</h3></div></div><div className="tracker-bars">{months.map((month,index)=><div className="tracker-bar-column" key={month.label+"-"+index}><strong>{formatStudyTime(month.seconds)}</strong><div className="tracker-bar-track"><i style={{height:Math.max(month.seconds?5:0,month.seconds/maxMonth*100)+"%"}}/></div><span>{month.label}</span></div>)}</div></div></>}
   <p className="tracker-footnote">O tracker considera os registros de sessões do EstudosFlix. Dias sem registro não são contabilizados como estudo.</p>
  </section>;
 }
