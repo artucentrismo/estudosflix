@@ -7,7 +7,27 @@ import { parseEditalText } from "../domain/editalText";
 type ExistingRow = { id: string; name: string; disciplineId?: string; cycleOrder?: number };
 type Props = { reload: () => void };
 const clean = (value: string) => value.trim().toLocaleLowerCase("pt-BR");
-const aiPrompt = "Analise o edital/conteúdo programático que vou fornecer e organize-o para cadastro no EstudosFlix.\\n\\nREGRAS OBRIGATÓRIAS:\\n- Preserve a redação e a ordem do conteúdo programático.\\n- Separe por disciplina e agrupe os tópicos em blocos coerentes.\\n- Use \\"disciplina:\\" para cada matéria e \\"bloco 01:\\" para cada bloco (o sistema também aceita \\"caderno 01:\\").\\n- Dentro de cada bloco, liste os itens como a), b), c) etc., sem inventar conteúdo.\\n- Preserve etiquetas existentes NOVO e ATUALIZADO junto ao item correspondente.\\n- Não invente conteúdos, etiquetas ou estatísticas ausentes no edital.\\n- Não inclua introduções, tabelas ou comentários fora da estrutura.\\n\\nFORMATO:\\ndisciplina: Direito Constitucional\\nbloco 01: Direitos e garantias fundamentais\\na) Direitos individuais e coletivos [NOVO]\\nb) Direitos sociais [ATUALIZADO]\\nbloco 02: Organização do Estado\\na) União, estados e municípios\\n\\nAgora organize este edital:\\n[COLE AQUI O EDITAL]";
+const aiPrompt = `Analise o edital/conteúdo programático que vou fornecer e organize-o para cadastro no EstudosFlix.
+
+REGRAS OBRIGATÓRIAS:
+- Preserve a redação e a ordem do conteúdo programático.
+- Separe por disciplina e agrupe os tópicos em blocos coerentes.
+- Use "disciplina:" para cada matéria e "bloco 01:" para cada bloco (o sistema também aceita "caderno 01:").
+- Dentro de cada bloco, liste os itens como a), b), c) etc., sem inventar conteúdo.
+- Preserve etiquetas existentes NOVO e ATUALIZADO junto ao item correspondente.
+- Não invente conteúdos, etiquetas ou estatísticas ausentes no edital.
+- Não inclua introduções, tabelas ou comentários fora da estrutura.
+
+FORMATO:
+disciplina: Direito Constitucional
+bloco 01: Direitos e garantias fundamentais
+a) Direitos individuais e coletivos [NOVO]
+b) Direitos sociais [ATUALIZADO]
+bloco 02: Organização do Estado
+a) União, estados e municípios
+
+Agora organize este edital:
+[COLE AQUI O EDITAL]`;
 
 export default function ImportEdital({ reload }: Props) {
   const [text, setText] = useState("");
