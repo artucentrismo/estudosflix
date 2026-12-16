@@ -132,6 +132,71 @@ export default function App(){
 function Header({eyebrow,title,subtitle}:{eyebrow:string;title:string;subtitle:string}){
  return <div className="welcome-row"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div></div>;
 }
+
+type StudyDayActivity = { seconds:number; questions:number; sessions:number };
+function studyDayKey(value:string|Date){
+ const date=value instanceof Date?value:new Date(value);
+ if(!(value instanceof Date)&&/^\d{4}-\d{2}-\d{2}$/.test(value))return value;
+ if(Number.isNaN(date.getTime()))return "";
+ return date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
+}
+function buildStudyActivity(sessions:Session[]){
+ const activity=new Map<string,StudyDayActivity>();
+ for(const session of sessions){
+  const key=studyDayKey(session.date);
+  if(!key)continue;
+  const current=activity.get(key)??{seconds:0,questions:0,sessions:0};
+  current.seconds+=Math.max(0,session.durationSeconds||0);
+  current.questions+=Math.max(0,session.questions||0);
+  current.sessions+=1;
+  activity.set(key,current);
+ }
+ return activity;
+}
+function getStudyStreak(activity:Map<string,StudyDayActivity>,today=new Date()){
+ const keyForOffset=(offset:number)=>{const date=new Date(today);date.setHours(12,0,0,0);date.setDate(date.getDate()-offset);return studyDayKey(date);};
+ let current=0;let offset=activity.has(keyForOffset(0))?0:1;
+ while(activity.has(keyForOffset(offset))){current++;offset++;}
+ const allDays=Array.from(activity.keys()).sort();
+ let longest=0;let run=0;let previous:Date|undefined;
+ for(const key of allDays){
+  const date=new Date(key+"T12:00:00");
+  const consecutive=previous?Math.round((date.getTime()-previous.getTime())/86400000)===1:false;
+  run=consecutive?run+1:1;
+  longest=Math.max(longest,run);
+  previous=date;
+ }
+ return {current,longest};
+}
+function StudyTracker({sessions,compact=false,onOpen}:{sessions:Session[];compact?:boolean;onOpen?:()=>void}){
+ const activity=buildStudyActivity(sessions);
+ const today=new Date();today.setHours(12,0,0,0);
+ const todayKey=studyDayKey(today);
+ const week=Array.from({length:7},(_,index)=>{const date=new Date(today);date.setDate(today.getDate()-(6-index));const key=studyDayKey(date);return {date,key,activity:activity.get(key)};});
+ const weekSeconds=week.reduce((sum,day)=>sum+(day.activity?.seconds??0),0);
+ const weekDays=week.filter(day=>Boolean(day.activity)).length;
+ const streak=getStudyStreak(activity,today);
+ const allSeconds=sessions.reduce((sum,session)=>sum+Math.max(0,session.durationSeconds||0),0);
+ const activeDays=activity.size;
+ const formatStudyTime=(seconds:number)=>{const hours=Math.floor(seconds/3600);const minutes=Math.floor((seconds%3600)/60);return hours?hours+"h "+minutes+"min":minutes+"min";};
+ const intensity=(seconds:number)=>seconds<=0?0:seconds<1800?1:seconds<3600?2:seconds<7200?3:4;
+ const heatDays=Array.from({length:364},(_,index)=>{const date=new Date(today);date.setDate(today.getDate()-(363-index));const key=studyDayKey(date);return {key,date,activity:activity.get(key)};});
+ const months=Array.from({length:6},(_,index)=>{const date=new Date(today.getFullYear(),today.getMonth()-(5-index),1,12);const key=date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0");const seconds=Array.from(activity.entries()).filter(([day])=>day.startsWith(key)).reduce((sum,[,value])=>sum+value.seconds,0);return {label:date.toLocaleDateString("pt-BR",{month:"short"}).replace(".",""),seconds};});
+ const maxMonth=Math.max(1,...months.map(month=>month.seconds));
+ if(compact)return <section className="panel tracker-panel tracker-compact">
+  <div className="panel-heading"><div><span className="eyebrow">REGULARIDADE</span><h2>Seu ritmo nesta semana</h2></div>{onOpen&&<button className="text-button" type="button" onClick={onOpen}>Ver tracker <ArrowRight size={14}/></button>}</div>
+  <div className="tracker-compact-stats"><div><strong>{weekDays}/7</strong><small>dias estudados</small></div><div><strong>{formatStudyTime(weekSeconds)}</strong><small>tempo na semana</small></div><div><strong>{streak.current}</strong><small>dias de sequência</small></div></div>
+  <div className="tracker-week" aria-label="Atividade dos últimos sete dias">{week.map(day=><div className="tracker-week-day" key={day.key}><span>{day.date.toLocaleDateString("pt-BR",{weekday:"short"}).replace(".","").slice(0,3)}</span><i data-level={intensity(day.activity?.seconds??0)} title={day.key+" · "+formatStudyTime(day.activity?.seconds??0)}/></div>)}</div>
+ </section>;
+ return <section className="panel tracker-panel">
+  <div className="panel-heading"><div><span className="eyebrow">TRACKER DE ESTUDOS</span><h2>Consistência ao longo do tempo</h2><p className="muted-copy">Cada marca representa um dia com sessão de estudo registrada.</p></div><CalendarDays/></div>
+  <div className="tracker-stat-grid"><div><strong>{activeDays}</strong><small>dias estudados</small></div><div><strong>{streak.current}</strong><small>sequência atual</small></div><div><strong>{streak.longest}</strong><small>maior sequência</small></div><div><strong>{formatStudyTime(allSeconds)}</strong><small>tempo acumulado</small></div><div><strong>{weekDays}/7</strong><small>dias nesta semana</small></div></div>
+  <div className="tracker-heatmap-wrap"><div className="tracker-month-labels">{Array.from({length:12},(_,index)=>{const date=new Date(today.getFullYear(),today.getMonth()-(11-index),1,12);return <span key={index}>{date.toLocaleDateString("pt-BR",{month:"short"}).replace(".","")}</span>;})}</div><div className="tracker-heatmap" role="img" aria-label="Mapa de atividade dos últimos 364 dias">{heatDays.map(day=><i key={day.key} data-level={intensity(day.activity?.seconds??0)} title={day.date.toLocaleDateString("pt-BR")+" · "+formatStudyTime(day.activity?.seconds??0)+" · "+(day.activity?.questions??0)+" questões"}/>)}</div><div className="tracker-legend"><span>Menos</span>{[0,1,2,3,4].map(level=><i key={level} data-level={level}/>)}<span>Mais</span></div></div>
+  <div className="tracker-month-chart"><div className="panel-heading"><div><span className="eyebrow">ÚLTIMOS SEIS MESES</span><h3>Tempo de estudo por mês</h3></div></div><div className="tracker-bars">{months.map(month=><div className="tracker-bar-column" key={month.label}><strong>{formatStudyTime(month.seconds)}</strong><div className="tracker-bar-track"><i style={{height:Math.max(month.seconds?5:0,month.seconds/maxMonth*100)+"%"}}/></div><span>{month.label}</span></div>)}</div></div>
+  <p className="tracker-footnote">O tracker considera os registros de sessões do EstudosFlix. Dias sem registro não são contabilizados como estudo.</p>
+ </section>;
+}
+
 function Dashboard({disciplines,notebooks,sessions,blocks,flashcards,reviewLimit,onGo,reload}:{disciplines:Row[];notebooks:Row[];sessions:Session[];blocks:StudyBlock[];flashcards:Flashcard[];reviewLimit:number;onGo:(s:Section)=>void;reload:()=>void}){
  const [cycles,setCycles]=useState<Record<string,StudyCycleProgress>>({});
  const [generalCycle,setGeneralCycle]=useState<GeneralStudyCycleProgress>();
@@ -164,6 +229,7 @@ function Dashboard({disciplines,notebooks,sessions,blocks,flashcards,reviewLimit
   <Metric icon={<Check/>} label="Passadas completas" value={String(completedPasses)} detail="Voltas completas no ciclo"/>
   <Metric icon={<Brain/>} label="Revisões hoje" value={String(dueCards)} detail="Flashcards na fila"/>
  </div>
+ <StudyTracker sessions={sessions} compact onOpen={()=>onGo("Evolução")}/>
  {targetDiscipline&&<div className="panel"><div className="panel-heading"><div><span className="eyebrow">CICLO ATUAL</span><h2>{targetDiscipline.name}</h2></div><b>Passada {(cycle?.completedPasses??0)+1}</b></div><div className="trail-bar"><span style={{width:passProgressPercent+"%"}}/></div>{ordered.map((n,i)=><div className="diagnostic-row" key={n.id}><span className={cycleVisited.has(n.id)?"diagnostic-dot green-dot":n.id===nextNotebook?.id?"diagnostic-dot blue-dot":"diagnostic-dot"}/><div><strong>{n.name}</strong><small>{cycleVisited.has(n.id)?"Visitado nesta passada":n.id===nextNotebook?.id?"Próximo caderno":"Aguardando sua vez"}</small></div>{n.id===nextNotebook?.id&&<b>Agora</b>}</div>)}</div>}
  <div className="panel"><div className="panel-heading"><div><span className="eyebrow">EVOLUÇÃO RECENTE</span><h2>Últimas atividades · {targetDiscipline?.name??"ciclo atual"}</h2></div><button className="text-button" onClick={()=>onGo("Evolução")}>Ver evolução <ArrowRight size={14}/></button></div>
  {sessions.filter(s=>!targetDiscipline||s.disciplineId===targetDiscipline.id).length===0?<p className="muted-copy">Ainda não há atividades registradas para a disciplina atual do ciclo.</p>:sessions.filter(s=>!targetDiscipline||s.disciplineId===targetDiscipline.id).slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(s=><div className="diagnostic-row" key={s.id}><span className="diagnostic-dot green-dot"/><div><strong>{s.notebookIds&&s.notebookIds.length>1?"Vários cadernos":notebooks.find(n=>n.id===s.notebookId)?.name??"Caderno"}</strong><small>{new Date(s.date).toLocaleString("pt-BR")} · {fmt(s.durationSeconds)} · {s.questions} questões</small></div><b>{s.questions?Math.round(s.correct/s.questions*100)+"%":"—"}</b></div>)}</div>
@@ -420,14 +486,15 @@ function EvolutionPage({disciplines,segments,sessions,notebooks,cards}:{discipli
  const bottlenecks=notebookStats.filter(item=>item.domain.totalQuestions>=20&&(item.domain.value??100)<70||item.trend!==null&&item.trend<=-10).sort((a,b)=>(a.domain.value??100)-(b.domain.value??100)).slice(0,6);
  const mastered=notebookStats.filter(item=>item.domain.totalQuestions>=50&&(item.domain.value??0)>=80).length;
  const totalActiveCards=cards.filter(card=>!card.archived).length;
- return <><Header eyebrow="MÉTODO ESTUDOSFLIX" title="Evolução" subtitle="Acompanhe sua aprendizagem por caderno. A disciplina consolida os resultados, mas não esconde as dificuldades individuais."/>
+ return <><Header eyebrow="MÉTODO ESTUDOSFLIX" title="Evolução" subtitle="Acompanhe sua aprendizagem, seu ritmo e sua regularidade. Os indicadores usam somente os registros deste dispositivo."/>
  <div className="metric-grid"><Metric icon={<Target/>} label="Domínio geral" value={overallDomain===null?"—":Math.round(overallDomain)+"%"} detail="Ponderado por questões respondidas"/><Metric icon={<Activity/>} label="Retenção" value={overallRetention===null?"—":Math.round(overallRetention)+"%"} detail="Comparação entre exposições válidas"/><Metric icon={<Check/>} label="Cadernos dominados" value={mastered+"/"+notebooks.length} detail="Mínimo de 50 questões e domínio ≥ 80%"/><Metric icon={<BookOpen/>} label="Questões respondidas" value={String(totalQuestions)} detail={fmt(totalTime)+" de estudo líquido · "+totalActiveCards+" flashcards ativos"}/></div>
- <div className="panel evolution-panel"><div className="panel-heading"><div><span className="eyebrow">CONSOLIDAÇÃO</span><h2>Evolução por disciplina</h2></div></div>{disciplineStats.map(item=><div className="analysis-row" key={item.discipline.id}><div className="analysis-main"><strong>{item.discipline.name}</strong><small>{item.questions} questões somadas nos cadernos</small></div><div className="analysis-value"><b>{item.domain===null?"—":Math.round(item.domain)+"%"}</b><small>Domínio ponderado</small></div><div className="analysis-value"><b>{item.retention===null?"—":Math.round(item.retention)+"%"}</b><small>Retenção</small></div></div>)}</div>
+ <StudyTracker sessions={sessions}/>
+ <div className="panel evolution-panel"><div className="panel-heading"><div><span className="eyebrow">CONSOLIDAÇÃO</span><h2>Evolução por disciplina</h2></div></div>{disciplineStats.length===0?<p className="muted-copy">Cadastre disciplinas e cadernos para acompanhar a evolução.</p>:disciplineStats.map(item=><div className="analysis-row evolution-discipline-row" key={item.discipline.id}><div className="analysis-main"><strong>{item.discipline.name}</strong><small>{item.questions} questões somadas nos cadernos</small><div className="evolution-progress"><i style={{width:(item.domain===null?0:Math.max(0,Math.min(100,item.domain)))+"%"}}/></div></div><div className="analysis-value"><b>{item.domain===null?"—":Math.round(item.domain)+"%"}</b><small>Domínio ponderado</small></div><div className="analysis-value"><b>{item.retention===null?"—":Math.round(item.retention)+"%"}</b><small>Retenção</small></div></div>)}</div>
  <div className="panel evolution-panel"><div className="panel-heading"><div><span className="eyebrow">PONTOS DE ATENÇÃO</span><h2>Onde estão as dificuldades?</h2></div><TriangleAlert/></div>{bottlenecks.length===0?<p className="muted-copy">Ainda não há evidências suficientes para identificar dificuldades persistentes. Continue registrando questões.</p>:bottlenecks.map(item=><div className="diagnostic-row" key={item.notebook.id}><span className="diagnostic-dot amber-dot"/><div><strong>{item.notebook.name}</strong><small>{disciplines.find(d=>d.id===item.notebook.disciplineId)?.name} · {item.domain.value===null?"Dados insuficientes":"Domínio "+Math.round(item.domain.value)+"%"} · {item.domain.totalQuestions} questões{item.trend!==null&&item.trend<=-10?" · tendência em queda":""}</small></div></div>)}</div>
  <div className="panel evolution-panel"><div className="panel-heading"><div><span className="eyebrow">PRÓXIMA AÇÃO</span><h2>O que fazer agora?</h2></div><Compass/></div>{bottlenecks[0]?<><p className="muted-copy">Continue a sequência do ciclo e dê atenção especial a <strong>{bottlenecks[0].notebook.name}</strong>. O ciclo não será bloqueado por dificuldades.</p><span className="status-label warning">Atenção recomendada</span></>:<p className="muted-copy">Siga o próximo caderno indicado na aba Início. O sistema não exige recuperar dias ou cumprir metas atrasadas.</p>}</div>
- 
  </>;
 }
+
 function FlashcardsPage({disciplines,notebooks,cards,limit,reload}:{disciplines:Row[];notebooks:Row[];cards:Flashcard[];limit:number;reload:()=>void}){
  const [originDisciplineId,setOriginDisciplineId]=useState(notebooks[0]?.disciplineId??disciplines[0]?.id??"");
  const [notebookId,setNotebookId]=useState(notebooks.find(n=>n.disciplineId===(notebooks[0]?.disciplineId??disciplines[0]?.id))?.id??"");
